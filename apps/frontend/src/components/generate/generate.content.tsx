@@ -4,12 +4,11 @@ import { FC, useState, useCallback } from 'react';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 // Phosphor Light icons (Eteya blueprint utility-icon-system)
 import {
-  Sparkle,
   ArrowRight,
   Check,
   Warning,
   CircleNotch,
-  PencilSimple,
+  ClipboardText,
 } from '@phosphor-icons/react';
 import { PreviewCard } from './preview.card';
 
@@ -20,11 +19,48 @@ interface PreviewResult {
   topic: string;
   runId: string;
   texts: Record<string, string>;
+  visualBrief?: VisualBrief;
   threadsTopicTag?: string;
   charCounts: Record<string, number>;
   warnings: string[];
   validationOk: boolean;
   generatedAt: string;
+}
+
+interface VisualBriefPlatform {
+  theme: string;
+  format: 'single_image' | 'carousel' | string;
+  visualRecommendation?: string;
+  reason?: string;
+  visualGoal?: string;
+  whatToCreate?: string;
+  chatgptPrompt?: string;
+  claudePrompt?: string;
+  avoid?: string[];
+  checklist?: string[];
+}
+
+interface VisualBriefPlatforms {
+  linkedin?: VisualBriefPlatform;
+  instagram?: VisualBriefPlatform;
+  x?: VisualBriefPlatform;
+  threads?: VisualBriefPlatform;
+  bluesky?: VisualBriefPlatform;
+  facebook?: VisualBriefPlatform;
+}
+
+interface VisualBrief {
+  platforms?: VisualBriefPlatforms;
+  // Legacy fields (fallback support)
+  recommendedTheme?: string;
+  themeReason?: string;
+  format?: 'single_image' | 'carousel' | string;
+  platformFit?: string[];
+  visualGoal?: string;
+  chatgptPrompt?: string;
+  claudePrompt?: string;
+  avoid?: string[];
+  reviewChecklist?: string[];
 }
 
 interface ApproveResult {
@@ -37,6 +73,15 @@ interface ApproveResult {
   charCounts?: Record<string, number>;
 }
 
+const PLATFORM_NAMES: Record<string, string> = {
+  linkedin: 'LinkedIn',
+  instagram: 'Instagram',
+  x: 'X',
+  threads: 'Threads',
+  bluesky: 'Bluesky',
+  facebook: 'Facebook',
+};
+
 const PLATFORMS = [
   'linkedin',
   'instagram',
@@ -45,6 +90,225 @@ const PLATFORMS = [
   'bluesky',
   'facebook',
 ];
+
+const ETEYA_THEMES = [
+  'ETEYA Clean SaaS',
+  'AI Education Carousel',
+  'Founder Insight',
+  'Trust / Authority',
+  'Simple Explainer',
+];
+
+/** Normalise visualBrief: convert legacy global format to per-platform, fill defaults */
+function normalizeVisualBrief(vb: VisualBrief | undefined): VisualBriefPlatforms {
+  const empty: VisualBriefPlatform = {
+    theme: 'Simple Explainer',
+    format: 'single_image',
+    visualRecommendation: '',
+    reason: 'Fallback-tema eftersom modellen inte returnerade visual brief.',
+    visualGoal: '',
+    whatToCreate: '',
+    chatgptPrompt: '',
+    claudePrompt: '',
+    avoid: [],
+    checklist: [],
+  };
+
+  // Per-platform already — return as-is with defaults for missing platforms
+  if (vb?.platforms) {
+    const p: VisualBriefPlatforms = {};
+    for (const key of PLATFORMS) {
+      const src = vb.platforms[key as keyof VisualBriefPlatforms];
+      if (src && typeof src === 'object' && 'theme' in src) {
+        p[key as keyof VisualBriefPlatforms] = {
+          theme: ETEYA_THEMES.includes(src.theme) ? src.theme : 'Simple Explainer',
+          format: src.format || 'single_image',
+          visualRecommendation: src.visualRecommendation || '',
+          reason: src.reason || '',
+          visualGoal: src.visualGoal || '',
+          whatToCreate: src.whatToCreate || '',
+          chatgptPrompt: (src as any).chatgptPrompt || '',
+          claudePrompt: (src as any).claudePrompt || '',
+          avoid: Array.isArray(src.avoid) ? src.avoid : [],
+          checklist: Array.isArray(src.checklist) ? src.checklist : [],
+        };
+      } else {
+        p[key as keyof VisualBriefPlatforms] = { ...empty };
+      }
+    }
+    return p;
+  }
+
+  // Legacy global format — convert to per-platform using old fields
+  const legacy = vb || {};
+  const theme = ETEYA_THEMES.includes(legacy.recommendedTheme || '') ? legacy.recommendedTheme! : 'Simple Explainer';
+  const fmt = legacy.format || 'single_image';
+  const goal = legacy.visualGoal || '';
+  const gpt = legacy.chatgptPrompt || '';
+  const claude = legacy.claudePrompt || '';
+  const avoidList = Array.isArray(legacy.avoid) ? legacy.avoid : [];
+  const checkList = Array.isArray(legacy.reviewChecklist) ? legacy.reviewChecklist : [];
+  const reason = legacy.themeReason || 'Konverterad från global visual brief.';
+  const platformFit = Array.isArray(legacy.platformFit) ? legacy.platformFit : PLATFORMS;
+
+  const p: VisualBriefPlatforms = {};
+  for (const key of PLATFORMS) {
+    const isFit = platformFit.includes(key);
+    p[key as keyof VisualBriefPlatforms] = {
+      theme: isFit ? theme : 'Simple Explainer',
+      format: (key === 'linkedin' || key === 'instagram') && isFit ? (fmt === 'carousel' ? 'carousel' : 'single_image') : 'single_image',
+      visualRecommendation: isFit ? `Skapa en ${fmt === 'carousel' ? 'carousel' : 'bild'} i temat ${theme}` : '',
+      reason: isFit ? reason : `${PLATFORM_NAMES[key]} har ingen visual brief från modellen.`,
+      visualGoal: isFit ? goal : '',
+      whatToCreate: isFit ? `1 ${fmt === 'carousel' ? 'carousel med 5-8 slides' : 'bild 1080x1080px'}` : '',
+      chatgptPrompt: isFit ? gpt : '',
+      claudePrompt: isFit ? claude : '',
+      avoid: isFit ? avoidList : [],
+      checklist: isFit ? checkList : [],
+    };
+  }
+  return p;
+}
+
+const copyToClipboard = async (text: string) => {
+  if (!text) return;
+  await navigator.clipboard?.writeText(text);
+};
+
+const VisualBriefPanel: FC<{ visualBrief?: VisualBrief }> = ({ visualBrief }) => {
+  const platforms = normalizeVisualBrief(visualBrief);
+  if (!platforms) return null;
+
+  return (
+    <div className="flex flex-col gap-[16px]">
+      <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
+        Visual brief · manuell bildproduktion per plattform
+      </div>
+      {PLATFORMS.map((platform) => {
+        const vb = platforms[platform as keyof VisualBriefPlatforms];
+        if (!vb) return null;
+        const avoid = vb.avoid ?? [];
+        const checklist = vb.checklist ?? [];
+
+        return (
+          <div
+            key={platform}
+            className="rounded-[10px] bg-newBgColorInner border border-etBorderDefault p-[18px] flex flex-col gap-[12px]"
+          >
+            {/* Platform header */}
+            <div className="flex items-start justify-between gap-[16px]">
+              <div className="flex flex-col gap-[4px]">
+                <div className="text-[14px] font-[700] text-etTextPrimary">
+                  {PLATFORM_NAMES[platform]}
+                </div>
+                <div className="text-[13px] text-etTextMuted leading-[1.5]">
+                  {vb.visualRecommendation || vb.reason || 'Ingen visual brief för denna plattform.'}
+                </div>
+              </div>
+              <div className="flex items-center gap-[8px]">
+                <div className="px-[10px] py-[6px] rounded-[6px] bg-[#0F0E0E] border border-etBorderSubtle text-[11px] font-[650] uppercase tracking-[0.08em] text-etTextSecondary">
+                  {vb.format === 'carousel' ? 'Carousel' : 'Single image'}
+                </div>
+                <div className="px-[10px] py-[6px] rounded-[6px] bg-[#0F0E0E] border border-etBorderSubtle text-[11px] font-[500] text-etTextSecondary">
+                  {vb.theme}
+                </div>
+              </div>
+            </div>
+
+            {/* visualGoal + whatToCreate */}
+            {(vb.visualGoal || vb.whatToCreate) && (
+              <div className="flex flex-col gap-[4px]">
+                {vb.visualGoal && (
+                  <p className="text-[13px] text-etTextSecondary leading-[1.5]">
+                    <span className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Mål: </span>
+                    {vb.visualGoal}
+                  </p>
+                )}
+                {vb.whatToCreate && (
+                  <p className="text-[13px] text-etTextSecondary leading-[1.5]">
+                    <span className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Skapa: </span>
+                    {vb.whatToCreate}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Prompt cards — ChatGPT + Claude side by side */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-[12px]">
+              <div className="flex flex-col gap-[8px]">
+                <div className="flex items-center justify-between gap-[8px]">
+                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
+                    Skapa i ChatGPT
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(vb.chatgptPrompt || '')}
+                    className="flex items-center gap-[6px] text-[11px] font-[650] text-etTextMuted hover:text-etTextPrimary transition-colors"
+                  >
+                    <ClipboardText size={14} weight="light" />
+                    Kopiera
+                  </button>
+                </div>
+                <div className="min-h-[100px] rounded-[8px] bg-[#0F0E0E] border border-etBorderSubtle p-[12px] text-[12px] leading-[1.5] text-etTextSecondary whitespace-pre-wrap">
+                  {vb.chatgptPrompt || 'Saknas'}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-[8px]">
+                <div className="flex items-center justify-between gap-[8px]">
+                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
+                    Skapa i Claude / Claude Code
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(vb.claudePrompt || '')}
+                    className="flex items-center gap-[6px] text-[11px] font-[650] text-etTextMuted hover:text-etTextPrimary transition-colors"
+                  >
+                    <ClipboardText size={14} weight="light" />
+                    Kopiera
+                  </button>
+                </div>
+                <div className="min-h-[100px] rounded-[8px] bg-[#0F0E0E] border border-etBorderSubtle p-[12px] text-[12px] leading-[1.5] text-etTextSecondary whitespace-pre-wrap">
+                  {vb.claudePrompt || 'Saknas'}
+                </div>
+              </div>
+            </div>
+
+            {/* Avoid + Checklist */}
+            {(avoid.length > 0 || checklist.length > 0) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-[12px]">
+                {avoid.length > 0 && (
+                  <div className="flex flex-col gap-[6px]">
+                    <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
+                      Undvik
+                    </div>
+                    <ul className="text-[12px] text-etTextSecondary leading-[1.6] list-disc pl-[18px]">
+                      {avoid.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {checklist.length > 0 && (
+                  <div className="flex flex-col gap-[6px]">
+                    <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
+                      Checklista
+                    </div>
+                    <ul className="text-[12px] text-etTextSecondary leading-[1.6] list-disc pl-[18px]">
+                      {checklist.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 // Generate UUID v4 (no external lib)
 function uuidv4(): string {
@@ -144,6 +408,7 @@ export const GenerateContent: FC = () => {
               topic: result.topic ?? topic.trim(),
               runId: result.runId ?? queuedRunId,
               texts: result.texts,
+              visualBrief: result.visualBrief,
               threadsTopicTag: result.threadsTopicTag,
               charCounts: result.charCounts ?? {},
               warnings: result.warnings ?? [],
@@ -364,10 +629,10 @@ export const GenerateContent: FC = () => {
           <div className="flex items-center justify-between gap-[16px]">
             <div className="flex flex-col gap-[2px]">
               <div className="text-[13px] text-etTextSecondary font-[500]">
-                6 plattformar · ~3 min · ~7.50 kr totalt
+                6 plattformar · text + visual brief · manuell bild
               </div>
               <div className="text-[11px] text-etTextMuted">
-                Preview kostar bara ~0.50 kr. Resten betalas vid Approve.
+                Bilder skapas inte automatiskt. Du får promptar för ChatGPT och Claude.
               </div>
             </div>
             <button
@@ -376,7 +641,7 @@ export const GenerateContent: FC = () => {
               className="flex items-center gap-[10px] px-[24px] py-[12px] rounded-[10px] bg-etLimeCore text-etTextInverse font-[650] text-[14px] tracking-[0.02em] hover:bg-etLimeDeep disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
               <span>Generera preview</span>
-              <span className="text-[11px] font-[500] opacity-70">~0.50 kr</span>
+              <span className="text-[11px] font-[500] opacity-70">preview</span>
               <ArrowRight size={16} weight="bold" />
             </button>
           </div>
@@ -432,6 +697,8 @@ export const GenerateContent: FC = () => {
             />
           ))}
 
+          <VisualBriefPanel visualBrief={preview.visualBrief} />
+
           {/* Sticky bottom action-bar */}
           <div className="rounded-[10px] bg-[#0F1F0F] border border-[#A6D954] p-[16px] flex items-center justify-between sticky bottom-[16px]">
             <div className="flex flex-col">
@@ -439,7 +706,7 @@ export const GenerateContent: FC = () => {
                 {selectedCount}/6 plattformar → drafts
               </div>
               <div className="text-[11px] text-[#A0A0A0]">
-                Nästa steg: ~7.50 kr (carousel + 3 single-images + Postiz schedule)
+                Nästa steg: schemalägg text-only. Skapa visualler manuellt med promptarna ovan.
               </div>
             </div>
             <button
@@ -462,7 +729,7 @@ export const GenerateContent: FC = () => {
             <div className="flex items-center gap-[12px]">
               <CircleNotch size={20} weight="light" className="animate-spin text-[#A6D954]" />
               <div className="font-[700]">
-                Skapar carousel + bilder + schemalägger...
+                Schemalägger text-only drafts...
               </div>
             </div>
             <div className="text-[13px] text-[#A0A0A0] tabular-nums">
@@ -476,10 +743,9 @@ export const GenerateContent: FC = () => {
             />
           </div>
           <div className="text-[13px] text-[#A0A0A0] flex flex-col gap-[4px]">
-            <div>→ Pass 2: GPT-4o-mini genererar carousel-data (~10 sek)</div>
-            <div>→ Carousel-service renderar 8 PNG (~15 sek)</div>
-            <div>→ gpt-image-2 renderar 3 single-images (~60-120 sek)</div>
-            <div>→ Postiz schemar 6 drafts (~5 sek)</div>
+            <div>→ n8n förbereder Postiz-payload</div>
+            <div>→ Postiz schemalägger valda plattformar</div>
+            <div>→ Bilder läggs till manuellt i Postiz efteråt</div>
           </div>
           <div className="text-[11px] text-[#666] mt-[8px]">
             Du kan stänga sidan — workflow:en körs i bakgrunden på servern. Öppnar du sidan igen försvinner status-tracking, men drafts skapas ändå.
