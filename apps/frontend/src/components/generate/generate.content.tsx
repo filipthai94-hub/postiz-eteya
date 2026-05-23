@@ -12,7 +12,7 @@ import {
 } from '@phosphor-icons/react';
 import { PreviewCard } from './preview.card';
 
-type Stage = 'idle' | 'previewing' | 'reviewing' | 'approving' | 'done' | 'error';
+type Stage = 'idle' | 'previewing' | 'reviewing' | 'generating_visuals' | 'approving' | 'done' | 'error';
 
 interface PreviewResult {
   request_id: string;
@@ -28,14 +28,22 @@ interface PreviewResult {
 }
 
 interface VisualBriefPlatform {
+  // V6 structured fields (2026-05-21)
   theme: string;
   format: 'single_image' | 'carousel' | string;
+  imageType?: string; // text-focused | photo-overlay | environment | editorial | carousel-slide
+  whatToCreate?: string;
+  mainIdea?: string;
+  primaryText?: string;
+  secondaryText?: string;
+  mood?: string;
+  // Legacy V5 + earlier fields kept for backwards-compat (UI ignores them)
+  prompt?: string;
+  chatgptPrompt?: string;
+  claudePrompt?: string;
   visualRecommendation?: string;
   reason?: string;
   visualGoal?: string;
-  whatToCreate?: string;
-  chatgptPrompt?: string;
-  claudePrompt?: string;
   avoid?: string[];
   checklist?: string[];
 }
@@ -57,6 +65,7 @@ interface VisualBrief {
   format?: 'single_image' | 'carousel' | string;
   platformFit?: string[];
   visualGoal?: string;
+  prompt?: string;
   chatgptPrompt?: string;
   claudePrompt?: string;
   avoid?: string[];
@@ -99,19 +108,20 @@ const ETEYA_THEMES = [
   'Simple Explainer',
 ];
 
-/** Normalise visualBrief: convert legacy global format to per-platform, fill defaults */
+const IMAGE_TYPES = ['text-focused', 'photo-overlay', 'environment', 'editorial', 'carousel-slide'];
+
+/** Normalise visualBrief to V6 8-field structure: theme, format, imageType, whatToCreate, mainIdea, primaryText, secondaryText, mood
+ *  Legacy fallback: reads old `prompt`/`chatgptPrompt`/`claudePrompt` into `mainIdea` if V6 fields missing. */
 function normalizeVisualBrief(vb: VisualBrief | undefined): VisualBriefPlatforms {
   const empty: VisualBriefPlatform = {
     theme: 'Simple Explainer',
     format: 'single_image',
-    visualRecommendation: '',
-    reason: 'Fallback-tema eftersom modellen inte returnerade visual brief.',
-    visualGoal: '',
+    imageType: 'text-focused',
     whatToCreate: '',
-    chatgptPrompt: '',
-    claudePrompt: '',
-    avoid: [],
-    checklist: [],
+    mainIdea: '',
+    primaryText: '',
+    secondaryText: '',
+    mood: '',
   };
 
   // Per-platform already — return as-is with defaults for missing platforms
@@ -120,17 +130,18 @@ function normalizeVisualBrief(vb: VisualBrief | undefined): VisualBriefPlatforms
     for (const key of PLATFORMS) {
       const src = vb.platforms[key as keyof VisualBriefPlatforms];
       if (src && typeof src === 'object' && 'theme' in src) {
+        // Legacy fallback: if V6 mainIdea missing, fall back to old prompt-fields
+        const legacyPromptText = (src as any).prompt || (src as any).chatgptPrompt || (src as any).claudePrompt || '';
+        const mainIdeaValue = src.mainIdea || legacyPromptText;
         p[key as keyof VisualBriefPlatforms] = {
           theme: ETEYA_THEMES.includes(src.theme) ? src.theme : 'Simple Explainer',
-          format: src.format || 'single_image',
-          visualRecommendation: src.visualRecommendation || '',
-          reason: src.reason || '',
-          visualGoal: src.visualGoal || '',
+          format: src.format === 'carousel' ? 'carousel' : 'single_image',
+          imageType: IMAGE_TYPES.includes(src.imageType || '') ? src.imageType : 'text-focused',
           whatToCreate: src.whatToCreate || '',
-          chatgptPrompt: (src as any).chatgptPrompt || '',
-          claudePrompt: (src as any).claudePrompt || '',
-          avoid: Array.isArray(src.avoid) ? src.avoid : [],
-          checklist: Array.isArray(src.checklist) ? src.checklist : [],
+          mainIdea: String(mainIdeaValue || '').trim(),
+          primaryText: String(src.primaryText || '').trim(),
+          secondaryText: String(src.secondaryText || '').trim(),
+          mood: String(src.mood || '').trim(),
         };
       } else {
         p[key as keyof VisualBriefPlatforms] = { ...empty };
@@ -139,35 +150,56 @@ function normalizeVisualBrief(vb: VisualBrief | undefined): VisualBriefPlatforms
     return p;
   }
 
-  // Legacy global format — convert to per-platform using old fields
+  // Legacy global format (pre-V5) — convert to per-platform using old fields
   const legacy = vb || {};
   const theme = ETEYA_THEMES.includes(legacy.recommendedTheme || '') ? legacy.recommendedTheme! : 'Simple Explainer';
-  const fmt = legacy.format || 'single_image';
-  const goal = legacy.visualGoal || '';
-  const gpt = legacy.chatgptPrompt || '';
-  const claude = legacy.claudePrompt || '';
-  const avoidList = Array.isArray(legacy.avoid) ? legacy.avoid : [];
-  const checkList = Array.isArray(legacy.reviewChecklist) ? legacy.reviewChecklist : [];
-  const reason = legacy.themeReason || 'Konverterad från global visual brief.';
+  const fmt = legacy.format === 'carousel' ? 'carousel' : 'single_image';
+  const legacyPrompt = legacy.prompt || legacy.chatgptPrompt || legacy.claudePrompt || '';
   const platformFit = Array.isArray(legacy.platformFit) ? legacy.platformFit : PLATFORMS;
 
   const p: VisualBriefPlatforms = {};
   for (const key of PLATFORMS) {
     const isFit = platformFit.includes(key);
+    const isCarouselPlat = key === 'linkedin' || key === 'instagram';
     p[key as keyof VisualBriefPlatforms] = {
       theme: isFit ? theme : 'Simple Explainer',
-      format: (key === 'linkedin' || key === 'instagram') && isFit ? (fmt === 'carousel' ? 'carousel' : 'single_image') : 'single_image',
-      visualRecommendation: isFit ? `Skapa en ${fmt === 'carousel' ? 'carousel' : 'bild'} i temat ${theme}` : '',
-      reason: isFit ? reason : `${PLATFORM_NAMES[key]} har ingen visual brief från modellen.`,
-      visualGoal: isFit ? goal : '',
-      whatToCreate: isFit ? `1 ${fmt === 'carousel' ? 'carousel med 5-8 slides' : 'bild 1080x1080px'}` : '',
-      chatgptPrompt: isFit ? gpt : '',
-      claudePrompt: isFit ? claude : '',
-      avoid: isFit ? avoidList : [],
-      checklist: isFit ? checkList : [],
+      format: isCarouselPlat && isFit && fmt === 'carousel' ? 'carousel' : 'single_image',
+      imageType: isCarouselPlat && fmt === 'carousel' ? 'carousel-slide' : 'text-focused',
+      whatToCreate: isFit ? `1 ${fmt === 'carousel' ? 'carousel med 5-8 slides 1080x1080px' : 'bild 1080x1080px'}` : '',
+      mainIdea: isFit ? legacyPrompt : '',
+      primaryText: '',
+      secondaryText: '',
+      mood: '',
     };
   }
   return p;
+}
+
+/** V6: Build multiline structured text block for clipboard. Pastable directly into ChatGPT Projects. */
+function buildVisualBriefBlock(platformName: string, vb: VisualBriefPlatform): string {
+  const lines: string[] = [
+    `Plattform: ${platformName}`,
+    `Tema: ${vb.theme}`,
+    `Bildtyp: ${vb.imageType || 'text-focused'}`,
+  ];
+  if (vb.whatToCreate) lines.push(`Format: ${vb.whatToCreate}`);
+  lines.push('');
+  if (vb.mainIdea) {
+    lines.push(`Huvudidé: ${vb.mainIdea}`);
+    lines.push('');
+  }
+  if (vb.primaryText) {
+    lines.push('Text i bild:');
+    lines.push(`"${vb.primaryText}"`);
+    lines.push('');
+  }
+  if (vb.secondaryText) {
+    lines.push('Mindre text:');
+    lines.push(`"${vb.secondaryText}"`);
+    lines.push('');
+  }
+  if (vb.mood) lines.push(`Känsla: ${vb.mood}`);
+  return lines.join('\n').trim();
 }
 
 const copyToClipboard = async (text: string) => {
@@ -175,7 +207,39 @@ const copyToClipboard = async (text: string) => {
   await navigator.clipboard?.writeText(text);
 };
 
-const VisualBriefPanel: FC<{ visualBrief?: VisualBrief }> = ({ visualBrief }) => {
+const VisualBriefPanel: FC<{ visualBrief?: VisualBrief; generated?: boolean; onGenerate?: () => void; isGenerating?: boolean }> = ({ visualBrief, generated = true, onGenerate, isGenerating = false }) => {
+  // V5: Show placeholder + generate-button if not yet generated
+  if (!generated) {
+    return (
+      <div className="flex flex-col gap-[12px] rounded-[10px] bg-newBgColorInner border border-etBorderDefault p-[24px]">
+        <div className="text-[14px] font-[700] text-etTextPrimary">Visual brief — bildproduktion per plattform</div>
+        <div className="text-[13px] text-etTextMuted leading-[1.5]">
+          Klicka nedan för att generera bild-prompts till ChatGPT/Claude för varje plattform. Tar ~30 sek.
+        </div>
+        {onGenerate && (
+          <button
+            type="button"
+            onClick={onGenerate}
+            disabled={isGenerating}
+            className="self-start mt-[4px] inline-flex items-center gap-[8px] px-[20px] py-[10px] rounded-[8px] bg-[#A6D954] hover:bg-[#B8CD83] disabled:opacity-50 text-[#050607] font-[700] text-[14px] transition-colors"
+          >
+            {isGenerating ? (
+              <>
+                <CircleNotch size={16} weight="light" className="animate-spin" />
+                Genererar bild-prompts...
+              </>
+            ) : (
+              <>
+                <ClipboardText size={16} weight="light" />
+                Generera bild-prompts
+              </>
+            )}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   const platforms = normalizeVisualBrief(visualBrief);
   if (!platforms) return null;
 
@@ -187,122 +251,83 @@ const VisualBriefPanel: FC<{ visualBrief?: VisualBrief }> = ({ visualBrief }) =>
       {PLATFORMS.map((platform) => {
         const vb = platforms[platform as keyof VisualBriefPlatforms];
         if (!vb) return null;
-        const avoid = vb.avoid ?? [];
-        const checklist = vb.checklist ?? [];
+        const platformName = PLATFORM_NAMES[platform];
+        const block = buildVisualBriefBlock(platformName, vb);
 
         return (
           <div
             key={platform}
-            className="rounded-[10px] bg-newBgColorInner border border-etBorderDefault p-[18px] flex flex-col gap-[12px]"
+            className="rounded-[10px] bg-newBgColorInner border border-etBorderDefault p-[18px] flex flex-col gap-[14px]"
           >
             {/* Platform header */}
             <div className="flex items-start justify-between gap-[16px]">
               <div className="flex flex-col gap-[4px]">
                 <div className="text-[14px] font-[700] text-etTextPrimary">
-                  {PLATFORM_NAMES[platform]}
+                  {platformName}
                 </div>
-                <div className="text-[13px] text-etTextMuted leading-[1.5]">
-                  {vb.visualRecommendation || vb.reason || 'Ingen visual brief för denna plattform.'}
-                </div>
+                {vb.whatToCreate && (
+                  <div className="text-[13px] text-etTextMuted leading-[1.5]">
+                    {vb.whatToCreate}
+                  </div>
+                )}
               </div>
-              <div className="flex items-center gap-[8px]">
-                <div className="px-[10px] py-[6px] rounded-[6px] bg-[#0F0E0E] border border-etBorderSubtle text-[11px] font-[650] uppercase tracking-[0.08em] text-etTextSecondary">
-                  {vb.format === 'carousel' ? 'Carousel' : 'Single image'}
-                </div>
+              <div className="flex items-center gap-[8px] flex-wrap justify-end">
                 <div className="px-[10px] py-[6px] rounded-[6px] bg-[#0F0E0E] border border-etBorderSubtle text-[11px] font-[500] text-etTextSecondary">
                   {vb.theme}
                 </div>
-              </div>
-            </div>
-
-            {/* visualGoal + whatToCreate */}
-            {(vb.visualGoal || vb.whatToCreate) && (
-              <div className="flex flex-col gap-[4px]">
-                {vb.visualGoal && (
-                  <p className="text-[13px] text-etTextSecondary leading-[1.5]">
-                    <span className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Mål: </span>
-                    {vb.visualGoal}
-                  </p>
-                )}
-                {vb.whatToCreate && (
-                  <p className="text-[13px] text-etTextSecondary leading-[1.5]">
-                    <span className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Skapa: </span>
-                    {vb.whatToCreate}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Prompt cards — ChatGPT + Claude side by side */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-[12px]">
-              <div className="flex flex-col gap-[8px]">
-                <div className="flex items-center justify-between gap-[8px]">
-                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
-                    Skapa i ChatGPT
+                {vb.imageType && (
+                  <div className="px-[10px] py-[6px] rounded-[6px] bg-[#0F0E0E] border border-etBorderSubtle text-[11px] font-[500] text-etTextSecondary">
+                    {vb.imageType}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(vb.chatgptPrompt || '')}
-                    className="flex items-center gap-[6px] text-[11px] font-[650] text-etTextMuted hover:text-etTextPrimary transition-colors"
-                  >
-                    <ClipboardText size={14} weight="light" />
-                    Kopiera
-                  </button>
-                </div>
-                <div className="min-h-[100px] rounded-[8px] bg-[#0F0E0E] border border-etBorderSubtle p-[12px] text-[12px] leading-[1.5] text-etTextSecondary whitespace-pre-wrap">
-                  {vb.chatgptPrompt || 'Saknas'}
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-[8px]">
-                <div className="flex items-center justify-between gap-[8px]">
-                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
-                    Skapa i Claude / Claude Code
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(vb.claudePrompt || '')}
-                    className="flex items-center gap-[6px] text-[11px] font-[650] text-etTextMuted hover:text-etTextPrimary transition-colors"
-                  >
-                    <ClipboardText size={14} weight="light" />
-                    Kopiera
-                  </button>
-                </div>
-                <div className="min-h-[100px] rounded-[8px] bg-[#0F0E0E] border border-etBorderSubtle p-[12px] text-[12px] leading-[1.5] text-etTextSecondary whitespace-pre-wrap">
-                  {vb.claudePrompt || 'Saknas'}
+                )}
+                <div className="px-[10px] py-[6px] rounded-[6px] bg-[#0F0E0E] border border-etBorderSubtle text-[11px] font-[650] uppercase tracking-[0.08em] text-etTextSecondary">
+                  {vb.format === 'carousel' ? 'Carousel' : 'Single'}
                 </div>
               </div>
             </div>
 
-            {/* Avoid + Checklist */}
-            {(avoid.length > 0 || checklist.length > 0) && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-[12px]">
-                {avoid.length > 0 && (
-                  <div className="flex flex-col gap-[6px]">
-                    <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
-                      Undvik
-                    </div>
-                    <ul className="text-[12px] text-etTextSecondary leading-[1.6] list-disc pl-[18px]">
-                      {avoid.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {checklist.length > 0 && (
-                  <div className="flex flex-col gap-[6px]">
-                    <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">
-                      Checklista
-                    </div>
-                    <ul className="text-[12px] text-etTextSecondary leading-[1.6] list-disc pl-[18px]">
-                      {checklist.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
+            {/* V6 structured fields */}
+            <div className="flex flex-col gap-[10px]">
+              {vb.mainIdea && (
+                <div className="flex flex-col gap-[3px]">
+                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Huvudidé</div>
+                  <div className="text-[13px] leading-[1.5] text-etTextPrimary">{vb.mainIdea}</div>
+                </div>
+              )}
+              {vb.primaryText && (
+                <div className="flex flex-col gap-[3px]">
+                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Text i bild</div>
+                  <div className="text-[14px] font-[600] leading-[1.4] text-etTextPrimary">&ldquo;{vb.primaryText}&rdquo;</div>
+                </div>
+              )}
+              {vb.secondaryText && (
+                <div className="flex flex-col gap-[3px]">
+                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Mindre text</div>
+                  <div className="text-[13px] leading-[1.5] text-etTextSecondary">&ldquo;{vb.secondaryText}&rdquo;</div>
+                </div>
+              )}
+              {vb.mood && (
+                <div className="flex flex-col gap-[3px]">
+                  <div className="text-[11px] font-[650] text-etTextMuted uppercase tracking-[0.08em]">Känsla</div>
+                  <div className="text-[13px] leading-[1.5] text-etTextSecondary">{vb.mood}</div>
+                </div>
+              )}
+              {!vb.mainIdea && !vb.primaryText && (
+                <div className="text-[12px] italic text-etTextMuted">Saknas — generera bild-prompts först</div>
+              )}
+            </div>
+
+            {/* Copy-button at bottom */}
+            <div className="flex items-center justify-end pt-[6px] border-t border-etBorderSubtle">
+              <button
+                type="button"
+                onClick={() => copyToClipboard(block)}
+                className="flex items-center gap-[6px] px-[12px] py-[8px] rounded-[6px] bg-[#0F0E0E] border border-etBorderSubtle text-[12px] font-[650] text-etTextSecondary hover:text-etTextPrimary hover:border-[#A6D954] transition-colors"
+              >
+                <ClipboardText size={14} weight="light" />
+                Kopiera prompt
+              </button>
+            </div>
           </div>
         );
       })}
@@ -337,6 +362,10 @@ export const GenerateContent: FC = () => {
   const [approveResult, setApproveResult] = useState<ApproveResult | null>(null);
   const [pollElapsed, setPollElapsed] = useState(0); // sekunder sedan polling startade
 
+  // Visual brief state (V5: separate workflow)
+  const [visualBrief, setVisualBrief] = useState<VisualBrief | null>(null);
+  const [visualGenerated, setVisualGenerated] = useState(false);
+
   const handlePreview = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -344,6 +373,9 @@ export const GenerateContent: FC = () => {
 
       setStage('previewing');
       setErrorMsg('');
+      // V5: Reset visual brief state on new preview
+      setVisualBrief(null);
+      setVisualGenerated(false);
 
       try {
         // PHASE 7J: Async-pattern. Trigga workflow → polla tills success.
@@ -437,6 +469,87 @@ export const GenerateContent: FC = () => {
     },
     [topic, stage, requestId]
   );
+
+  // V5: Generate visual brief in separate workflow (after text preview)
+  const handleGenerateVisuals = useCallback(async () => {
+    if (!preview || stage === 'generating_visuals') return;
+
+    setStage('generating_visuals');
+    setErrorMsg('');
+    setPollElapsed(0);
+
+    try {
+      const response = await fetch('/api/generate-visual-brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: preview.topic,
+          request_id: preview.request_id,
+          runId: preview.runId,
+          edited_texts: editedTexts,
+        }),
+      });
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+
+      const initial = await response.json();
+      const queuedRunId: string | undefined =
+        initial.runId ?? initial.request_id ?? preview.runId;
+      if (!queuedRunId) {
+        throw new Error('Inget runId returnerades');
+      }
+
+      const startTime = Date.now();
+      const TIMEOUT_MS = 5 * 60 * 1000;
+      const POLL_INTERVAL = 5000;
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+      while (true) {
+        const elapsed = Math.floor((Date.now() - startTime) / 1000);
+        setPollElapsed(elapsed);
+
+        if (Date.now() - startTime > TIMEOUT_MS) {
+          throw new Error('Timeout efter 5 min vid visual-brief-generering');
+        }
+
+        let statusData: any = null;
+        try {
+          const statusResp = await fetch(
+            `/api/generate-visual-brief-status?runId=${encodeURIComponent(queuedRunId)}`,
+            { method: 'GET', cache: 'no-store' }
+          );
+          if (statusResp.ok) statusData = await statusResp.json();
+        } catch {
+          // network blip — retry
+        }
+
+        if (statusData?.status === 'success') {
+          const result = statusData.result;
+          if (!result?.visualBrief) {
+            throw new Error('Visual brief lyckades men saknar data');
+          }
+          setVisualBrief(result.visualBrief);
+          setVisualGenerated(true);
+          setStage('reviewing');
+          return;
+        }
+        if (statusData?.status === 'error') {
+          throw new Error(
+            statusData.failedNode
+              ? `Fel i nod "${statusData.failedNode}": ${statusData.message ?? 'okänt fel'}`
+              : statusData.message ?? 'Okänt fel i visual-brief-workflow'
+          );
+        }
+        await sleep(POLL_INTERVAL);
+      }
+    } catch (err) {
+      setStage('reviewing'); // Tillbaka till reviewing — texten finns kvar
+      setErrorMsg(err instanceof Error ? err.message : 'Okänt fel vid visual-brief');
+    }
+  }, [preview, stage, editedTexts]);
 
   const handleApprove = useCallback(async () => {
     if (!preview || stage === 'approving') return;
@@ -562,6 +675,7 @@ export const GenerateContent: FC = () => {
             {stage === 'idle' &&
               'Skriv ett ämne. Få 6 plattform-versioner att granska innan du schemalägger.'}
             {stage === 'previewing' && 'Genererar preview… (~30 sek)'}
+            {stage === 'generating_visuals' && 'Genererar bild-prompts… (~30 sek)'}
             {stage === 'reviewing' &&
               `Granska + edit innan schedule. ${selectedCount}/6 plattformar valda.`}
             {stage === 'approving' && 'Skapar drafts… (~3 min)'}
@@ -697,7 +811,12 @@ export const GenerateContent: FC = () => {
             />
           ))}
 
-          <VisualBriefPanel visualBrief={preview.visualBrief} />
+          <VisualBriefPanel
+            visualBrief={visualBrief ?? preview.visualBrief}
+            generated={visualGenerated}
+            onGenerate={handleGenerateVisuals}
+            isGenerating={(stage as Stage) === 'generating_visuals'}
+          />
 
           {/* Sticky bottom action-bar */}
           <div className="rounded-[10px] bg-[#0F1F0F] border border-[#A6D954] p-[16px] flex items-center justify-between sticky bottom-[16px]">
@@ -723,6 +842,36 @@ export const GenerateContent: FC = () => {
       )}
 
       {/* STAGE: approving */}
+      {(stage as Stage) === 'generating_visuals' && (
+        <div className="rounded-[10px] bg-[#1A1919] border border-[#2b2a2a] p-[20px] flex flex-col gap-[12px]">
+          <div className="flex items-center justify-between gap-[12px]">
+            <div className="flex items-center gap-[12px]">
+              <CircleNotch size={20} weight="light" className="animate-spin text-[#A6D954]" />
+              <div className="font-[700]">
+                Genererar bild-prompts...
+              </div>
+            </div>
+            <div className="text-[13px] text-[#A0A0A0] tabular-nums">
+              {Math.floor(pollElapsed / 60)}:{(pollElapsed % 60).toString().padStart(2, '0')} / ~0:30
+            </div>
+          </div>
+          <div className="w-full h-[6px] bg-[#0F0E0E] rounded-full overflow-hidden">
+            <div
+              className="h-full bg-[#A6D954] transition-all duration-500"
+              style={{ width: `${Math.min(100, (pollElapsed / 30) * 100)}%` }}
+            />
+          </div>
+          <div className="text-[13px] text-[#A0A0A0] flex flex-col gap-[4px]">
+            <div>→ Analyserar dina plattform-texter</div>
+            <div>→ Väljer tema + format per plattform</div>
+            <div>→ Skapar ChatGPT/Claude-prompt per plattform</div>
+          </div>
+          <div className="text-[11px] text-[#666] mt-[8px]">
+            Tar ~25-30 sek. Texten finns kvar — om något krashar landar du tillbaka i edit-läge utan att tappa något.
+          </div>
+        </div>
+      )}
+
       {stage === 'approving' && (
         <div className="rounded-[10px] bg-[#1A1919] border border-[#2b2a2a] p-[20px] flex flex-col gap-[12px]">
           <div className="flex items-center justify-between gap-[12px]">
