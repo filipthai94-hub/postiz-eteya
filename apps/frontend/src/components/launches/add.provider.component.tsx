@@ -393,6 +393,16 @@ export const AddProviderComponent: FC<{
         }>
       ) =>
       async () => {
+        // Eteya/Upload-Post: the tile starts the white-label connect flow instead of the
+        // standard OAuth grid. The customer links their own accounts on Upload-Post's hosted
+        // page, then returns to /launches?uploadPost=connected where they get synced into channels.
+        if (identifier === 'uploadpost') {
+          const { url } = await (
+            await fetch('/integrations/upload-post/connect-url')
+          ).json();
+          window.location.href = url;
+          return;
+        }
         const onboardingParam = onboarding ? 'onboarding=true' : '';
         const openWeb3 = async () => {
           const { component: Web3Providers } = web3List.find(

@@ -363,6 +363,33 @@ export const LaunchesComponent = () => {
   const [mode] = useCookie('mode', 'dark');
   const { isLoading, data: integrations, mutate } = useIntegrationList();
 
+  // Return handler for the Upload-Post white-label connect flow: after the customer links their
+  // accounts they land on /launches?uploadPost=connected — sync the connected platforms into
+  // Postiz channels, then clean the URL.
+  useEffect(() => {
+    if (search.get('uploadPost') !== 'connected') return;
+    (async () => {
+      try {
+        const res = await (
+          await fetch('/integrations/upload-post/sync', { method: 'POST' })
+        ).json();
+        const count = res?.connected?.length || 0;
+        toast.show(
+          count
+            ? `${count} kanal(er) kopplade via Eteya`
+            : 'Inga konton kopplades — försök igen.',
+          count ? 'success' : 'warning'
+        );
+        await mutate();
+      } catch {
+        toast.show('Kunde inte synka kopplade konton.', 'warning');
+      } finally {
+        router.replace('/launches');
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
   const totalNonDisabledChannels = useMemo(() => {
     return (
       integrations?.filter((integration: any) => !integration.disabled)
