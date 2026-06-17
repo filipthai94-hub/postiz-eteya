@@ -145,13 +145,16 @@ export class UploadPostProvider extends SocialAbstract implements SocialProvider
     for (let i = 0; i < STATUS_POLL_MAX_TRIES; i++) {
       const { done, failed, result } = await getStatus(requestId, platform);
       if (result?.post_url) releaseURL = result.post_url;
-      if (result?.post_id) postId = result.post_id;
+      const confirmedId = result?.platform_post_id || result?.post_id;
+      if (confirmedId) postId = confirmedId;
       if (failed) {
         throw new BadBody(
           'uploadpost',
           JSON.stringify(result || {}),
           {} as any,
-          result?.error || `Upload-Post: publiceringen till ${platform} misslyckades`
+          result?.error_message ||
+            result?.error ||
+            `Upload-Post: publiceringen till ${platform} misslyckades`
         );
       }
       if (done) break;

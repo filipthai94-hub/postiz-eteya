@@ -66,10 +66,14 @@ export type GenerateConnectUrlOptions = {
 
 export type UploadPlatformResult = {
   platform: string;
-  status: string;
-  post_url?: string;
+  status?: string;
+  success?: boolean;
+  post_url?: string | null;
   post_id?: string;
+  platform_post_id?: string | null;
   error?: string;
+  error_message?: string;
+  error_code?: string;
 };
 
 function baseUrl(): string {
@@ -311,23 +315,36 @@ export async function getStatus(
 
   const data = await asJson<{
     status?: string;
+    completed?: number;
+    total?: number;
+    results?: UploadPlatformResult[];
     platforms?: UploadPlatformResult[];
     result?: UploadPlatformResult[];
   }>(response);
-  const list = data?.platforms || data?.result || [];
-  const result = list.find((p) => p.platform === platform);
+  // The live API returns the per-platform array under `results`; the overall `status:"completed"`
+  // only means the request finished PROCESSING — the per-platform `success` flag is authoritative
+  // (e.g. status:"completed" + results[0].success:false + error_message on a rejected TikTok video).
+  const list = data?.results || data?.platforms || data?.result || [];
+  const result = list.find((p) => p.platform === platform) || list[0];
   const overall = (data?.status || '').toUpperCase();
-  const perPlatform = (result?.status || '').toUpperCase();
 
   const failed =
-    ['FAILED', 'ERROR'].includes(overall) ||
-    ['FAILED', 'ERROR'].includes(perPlatform) ||
-    !!result?.error;
+    result?.success === false ||
+    !!result?.error_message ||
+    !!result?.error_code ||
+    !!result?.error ||
+    ['FAILED', 'ERROR'].includes(overall);
   const succeeded =
+    result?.success === true ||
     !!result?.post_url ||
-    !!result?.post_id ||
-    ['COMPLETED', 'SUCCESS', 'DONE'].includes(overall) ||
-    ['COMPLETED', 'SUCCESS', 'DONE'].includes(perPlatform);
+    !!result?.platform_post_id ||
+    !!result?.post_id;
+  const requestDone =
+    (typeof data?.completed === 'number' &&
+      typeof data?.total === 'number' &&
+      data.total > 0 &&
+      data.completed >= data.total) ||
+    ['COMPLETED', 'SUCCESS', 'DONE', 'FAILED', 'ERROR'].includes(overall);
 
-  return { done: failed || succeeded, failed, result };
+  return { done: failed || succeeded || requestDone, failed, result };
 }
