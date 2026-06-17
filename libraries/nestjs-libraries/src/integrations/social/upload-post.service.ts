@@ -337,24 +337,22 @@ export async function getStatus(
   const list = data?.results || data?.platforms || data?.result || [];
   const result = list.find((p) => p.platform === platform) || list[0];
   const overall = (data?.status || '').toUpperCase();
+  const perPlatform = (result?.status || '').toUpperCase();
 
+  // A bare success:false is NOT a failure — it just means "not done yet" (e.g. status:"queued",
+  // attempts:0, before TikTok has processed it). Only treat it as failed on an explicit error field
+  // or a terminal FAILED/ERROR status; otherwise keep polling until the platform reports real
+  // success (post_url / platform_post_id / success:true) or a real error.
   const failed =
-    result?.success === false ||
+    ['FAILED', 'ERROR'].includes(overall) ||
+    ['FAILED', 'ERROR'].includes(perPlatform) ||
     !!result?.error_message ||
     !!result?.error_code ||
-    !!result?.error ||
-    ['FAILED', 'ERROR'].includes(overall);
+    !!result?.error;
   const succeeded =
     result?.success === true ||
     !!result?.post_url ||
-    !!result?.platform_post_id ||
-    !!result?.post_id;
-  const requestDone =
-    (typeof data?.completed === 'number' &&
-      typeof data?.total === 'number' &&
-      data.total > 0 &&
-      data.completed >= data.total) ||
-    ['COMPLETED', 'SUCCESS', 'DONE', 'FAILED', 'ERROR'].includes(overall);
+    !!result?.platform_post_id;
 
-  return { done: failed || succeeded || requestDone, failed, result };
+  return { done: failed || succeeded, failed, result };
 }
