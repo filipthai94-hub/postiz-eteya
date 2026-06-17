@@ -33,7 +33,10 @@ const STATUS_POLL_INTERVAL_MS = 5000;
 const STATUS_POLL_MAX_TRIES = 12; // ~60s
 
 export class UploadPostProvider extends SocialAbstract implements SocialProvider {
-  identifier = 'upload-post';
+  // NOTE: identifier must be hyphen-free. The Temporal worker registry
+  // (temporal.module.ts) filters out any provider whose identifier contains '-', so a hyphenated
+  // id would never get a publish worker. 'uploadpost' -> its own task queue.
+  identifier = 'uploadpost';
   name = 'Eteya (Upload-Post)';
   isBetweenSteps = false;
   scopes = [] as string[];

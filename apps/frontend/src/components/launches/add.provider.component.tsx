@@ -396,7 +396,7 @@ export const AddProviderComponent: FC<{
         // Eteya/Upload-Post: the tile starts the white-label connect flow instead of the
         // standard OAuth grid. The customer links their own accounts on Upload-Post's hosted
         // page, then returns to /launches?uploadPost=connected where they get synced into channels.
-        if (identifier === 'upload-post') {
+        if (identifier === 'uploadpost') {
           const { url } = await (
             await fetch('/integrations/upload-post/connect-url')
           ).json();

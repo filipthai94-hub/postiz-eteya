@@ -67,7 +67,7 @@ export class UploadPostController {
         undefined, // picture (avatar re-upload skipped for now; channel uses default)
         'social',
         `${account.platform}:${account.handle}`, // internalId — unique per org
-        'upload-post', // providerIdentifier -> UploadPostProvider
+        'uploadpost', // providerIdentifier -> UploadPostProvider (hyphen-free: Temporal worker req.)
         '', // token (unused; auth lives on the Upload-Post profile)
         '', // refreshToken
         undefined, // expiresIn
