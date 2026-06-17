@@ -101,12 +101,16 @@ export class UploadPostProvider extends SocialAbstract implements SocialProvider
     const images = media.filter((m) => !isVideo(m));
 
     // Per-platform required fields (verified vs OpenAPI). Facebook posts target a Page, so we must
-    // supply facebook_page_id (auto-detect only covers the single-page case). Instagram (default
-    // media_type IMAGE/REELS) and TikTok (default privacy) need no extra fields here.
+    // supply facebook_page_id (auto-detect only covers the single-page case).
     const extra: Record<string, string> = {};
     if (platform === 'facebook') {
       const pages = await getFacebookPages(profile);
       if (pages[0]?.id) extra.facebook_page_id = pages[0].id;
+    }
+    if (platform === 'tiktok') {
+      // TikTok direct posts require an explicit privacy level. Upload-Post is an audited client,
+      // so public posting is allowed; matches the native TikTok provider's default.
+      extra.privacy_level = 'PUBLIC_TO_EVERYONE';
     }
 
     // Fail fast (and visibly) if the video URL is not a public http(s) URL Upload-Post can fetch.
@@ -121,11 +125,23 @@ export class UploadPostProvider extends SocialAbstract implements SocialProvider
       );
     }
 
-    const { requestId } = videos.length
-      ? await uploadVideo(profile, platform, caption, publicUrl(videos[0]), extra)
-      : images.length
-      ? await uploadPhotos(profile, platform, caption, images.map(publicUrl), extra)
-      : await uploadText(profile, platform, caption, undefined, extra);
+    let requestId: string | null = null;
+    try {
+      ({ requestId } = videos.length
+        ? await uploadVideo(profile, platform, caption, publicUrl(videos[0]), extra)
+        : images.length
+        ? await uploadPhotos(profile, platform, caption, images.map(publicUrl), extra)
+        : await uploadText(profile, platform, caption, undefined, extra));
+    } catch (e: any) {
+      // Make upload failures NON-retryable (BadBody): a Temporal retry would re-run the upload
+      // and could create a duplicate post if the platform already received the first attempt.
+      throw new BadBody(
+        'uploadpost',
+        '{}',
+        {} as any,
+        `Upload-Post: uppladdningen misslyckades — ${e?.message || String(e)}`
+      );
+    }
 
     if (!requestId) {
       throw new BadBody(

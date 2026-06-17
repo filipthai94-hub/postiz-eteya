@@ -291,7 +291,17 @@ export async function uploadVideo(
   extra?: Record<string, string>
 ) {
   const form = commonForm(user, platform, caption, undefined, extra);
-  form.append('video', videoUrl); // the video field accepts a public URL
+  // Upload the video as BINARY, not as a URL. The /api/upload `video` field accepts both, but when
+  // given a URL Upload-Post downloads it SYNCHRONOUSLY before returning the request_id — for a real
+  // video that routinely exceeds their gateway timeout and returns 504. Sending the bytes ourselves
+  // (exactly like the photos endpoint) lets async_upload return a request_id immediately.
+  const res = await fetch(videoUrl);
+  if (!res.ok) {
+    throw new Error(`Upload-Post: could not fetch video ${videoUrl} (status ${res.status})`);
+  }
+  const blob = await res.blob();
+  const filename = videoUrl.split('/').pop()?.split('?')[0] || 'video.mp4';
+  form.append('video', blob, filename);
   return postForm('/api/upload', form);
 }
 
