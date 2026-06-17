@@ -291,16 +291,23 @@ export async function uploadVideo(
   return postForm('/api/upload', form);
 }
 
-/** Poll publish status for a request. Returns the per-platform result once known. */
+/**
+ * Poll publish status for a request. Distinguishes three states the caller must act on differently:
+ *  - failed:        a terminal FAILED/ERROR (overall or per-platform) or a per-platform error field.
+ *  - done+!failed:  a terminal SUCCESS (post_url/post_id present, or COMPLETED/SUCCESS/DONE status).
+ *  - !done:         still processing (incl. transient HTTP errors / unparseable bodies) -> keep polling.
+ * NOTE: a non-terminal status row (e.g. 'processing') no longer counts as done — we only stop on a
+ * real success or failure, so we never report success while the platform is still working.
+ */
 export async function getStatus(
   requestId: string,
   platform: string
-): Promise<{ done: boolean; result?: UploadPlatformResult }> {
+): Promise<{ done: boolean; failed: boolean; result?: UploadPlatformResult }> {
   const response = await fetch(
     `${baseUrl()}/api/uploadposts/status?request_id=${encodeURIComponent(requestId)}`,
     { headers: authHeaders() }
   );
-  if (!response.ok) return { done: false };
+  if (!response.ok) return { done: false, failed: false };
 
   const data = await asJson<{
     status?: string;
@@ -309,7 +316,18 @@ export async function getStatus(
   }>(response);
   const list = data?.platforms || data?.result || [];
   const result = list.find((p) => p.platform === platform);
-  const statusUpper = (data?.status || '').toUpperCase();
-  const done = ['COMPLETED', 'SUCCESS', 'FAILED', 'ERROR', 'DONE'].includes(statusUpper) || !!result;
-  return { done, result };
+  const overall = (data?.status || '').toUpperCase();
+  const perPlatform = (result?.status || '').toUpperCase();
+
+  const failed =
+    ['FAILED', 'ERROR'].includes(overall) ||
+    ['FAILED', 'ERROR'].includes(perPlatform) ||
+    !!result?.error;
+  const succeeded =
+    !!result?.post_url ||
+    !!result?.post_id ||
+    ['COMPLETED', 'SUCCESS', 'DONE'].includes(overall) ||
+    ['COMPLETED', 'SUCCESS', 'DONE'].includes(perPlatform);
+
+  return { done: failed || succeeded, failed, result };
 }
